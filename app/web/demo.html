@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Isla Stock &amp; Orders API demo</title>
+<style>
+  :root { --ink: #1b1d2a; --soft: #5b5f73; --rule: #dcdee8; --go: #3a3fb0; --go-soft: #ecedfb; --yes: #14794f; --yes-soft: #def3e8; --no: #a3402b; --no-soft: #f9e6e0; color: var(--ink); font: 16px/1.5 "Segoe UI", system-ui, sans-serif }
+  * { box-sizing: border-box }
+  body { margin: 0; background: #f6f6fa }
+  header, main { max-width: 1180px; margin: auto; padding: 0 24px }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px 24px; flex-wrap: wrap; padding-top: 26px; padding-bottom: 18px }
+  h1 { font-size: 27px; letter-spacing: -.02em; margin: 0 } h2 { font-size: 19px; margin: 0 0 4px } p { margin: 0 }
+  a { color: var(--go) } .soft { color: var(--soft) }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; padding-bottom: 40px; align-items: start }
+  section { background: #fff; border: 1px solid var(--rule); border-radius: 12px; padding: 20px; min-width: 0 }
+  .wide { grid-column: 1 / -1 }
+  button { font: inherit; font-weight: 600; border: 1px solid var(--go); background: var(--go); color: #fff; border-radius: 8px; padding: 8px 16px; min-height: 42px; cursor: pointer; margin: 14px 0 }
+  button.small { margin: 0; padding: 4px 12px; min-height: 36px; background: #fff; color: var(--go) } button:disabled { opacity: .5; cursor: default }
+  :focus-visible { outline: 3px solid #e0a100; outline-offset: 2px }
+  .grid { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 6px; list-style: none; padding: 0; margin: 0 0 12px }
+  .grid li { height: 34px; border-radius: 6px; background: #eceef4; display: grid; place-items: center; font-weight: 700; color: transparent }
+  .grid .yes { background: var(--yes); color: #fff } .grid .no { background: var(--no-soft); color: var(--no) }
+  .result { font-weight: 600; min-height: 1.5em }
+  table { width: 100%; border-collapse: collapse; font-size: 15px } th { text-align: left; color: var(--soft); font-weight: 600; font-size: 13px }
+  th, td { padding: 9px 8px; border-bottom: 1px solid var(--rule); vertical-align: middle } td.n, th.n { text-align: right; font-variant-numeric: tabular-nums }
+  tr:last-child td { border: 0 } code { font: 14px/1.5 Consolas, monospace }
+  .tag { border-radius: 99px; padding: 2px 10px; font-size: 13px; font-weight: 600; background: var(--go-soft); color: var(--go) }
+  .tag.delivered { background: var(--yes-soft); color: var(--yes) } .tag.cancelled, .tag.low { background: var(--no-soft); color: var(--no) }
+  .scroll { overflow-x: auto }
+  @media (max-width: 800px) { main { grid-template-columns: minmax(0, 1fr) } header, main { padding-left: 14px; padding-right: 14px } section { padding: 16px } }
+</style>
+<header><h1>Isla Stock &amp; Orders API</h1><p class="soft">This page is a small app using the service. All data is invented. <a href="/docs">Read the documentation</a></p></header>
+<main>
+  <section>
+    <h2>40 buyers, 5 left</h2>
+    <p class="soft">Sends 40 orders for the last 5 chopping boards at the same moment. Only 5 may be accepted.</p>
+    <button id="race">Send 40 orders</button>
+    <ul class="grid" id="cells" aria-hidden="true"></ul>
+    <p class="result" id="race-result" role="status"></p>
+  </section>
+  <section>
+    <h2>A lost connection</h2>
+    <p class="soft">Sends the same order 3 times with one key, as an app does when it gets no answer. It must count once.</p>
+    <button id="repeat">Send the same order 3 times</button>
+    <div class="scroll"><table><thead><tr><th>Try<th>Answer<th>Order code</thead><tbody id="tries"><tr><td colspan="3" class="soft">Nothing sent yet</tbody></table></div>
+    <p class="result" id="repeat-result" role="status"></p>
+  </section>
+  <section class="wide">
+    <h2>Newest orders</h2>
+    <div class="scroll"><table><thead><tr><th>Code<th>Customer<th>Goods<th class="n">Total (ZMW)<th>Status<th>Next step</thead><tbody id="orders"></tbody></table></div>
+  </section>
+  <section class="wide">
+    <h2>Stock</h2>
+    <div class="scroll"><table><thead><tr><th>SKU<th>Product<th class="n">Price (ZMW)<th class="n">In stock<th></thead><tbody id="stock"></tbody></table></div>
+  </section>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id), BUYER = { customer: "Demo Buyer", phone: "+260 000 000 299" };
+  let app, staff;
+  const call = async (path, who, body, more = {}) => {
+    const answer = await fetch(path, { method: body ? "POST" : "GET", headers: { "Content-Type": "application/json", ...(who && { Authorization: "Bearer " + who }), ...more }, body: body && JSON.stringify(body) });
+    return { status: answer.status, body: await answer.json() };
+  };
+  const row = (...cells) => { const tr = document.createElement("tr"); for (const c of cells) { const td = document.createElement("td"); if (c?.n !== undefined) { td.className = "n"; td.append(c.n); } else td.append(c ?? ""); tr.append(td); } return tr; };
+  const make = (tag, text, cls = "") => Object.assign(document.createElement(tag), { textContent: text, className: cls });
+  const show = async () => {
+    const [orders, stock] = await Promise.all([call("/v1/orders?limit=6", staff), call("/v1/products?limit=50", staff)]);
+    $("orders").replaceChildren(...orders.body.items.map((o) => {
+      const next = o.next[0], b = next ? make("button", "Mark as " + next, "small") : "";
+      if (next) b.onclick = async () => { b.disabled = true; await call(`/v1/orders/${o.code}/status`, staff, { status: next }); await show(); };
+      return row(make("code", o.code), o.customer, o.lines.map((l) => `${l.quantity} × ${l.name}`).join(", "), { n: o.total }, make("span", o.status, "tag " + o.status), b);
+    }));
+    $("stock").replaceChildren(...stock.body.items.map((p) => row(make("code", p.sku), p.name, { n: p.price }, { n: p.stock }, p.low ? make("span", "Reorder", "tag low") : "")));
+  };
+  const cells = [...Array(40)].map(() => make("li", "")); $("cells").append(...cells);
+  const working = async (button, work, out) => { button.disabled = true; try { await work(); } catch { out.textContent = "The service is not answering. Start it again, then reload this page."; } button.disabled = false; };
+  $("race").onclick = () => working($("race"), async () => {
+    for (const c of cells) { c.className = ""; c.textContent = ""; } $("race-result").textContent = "Sending…";
+    const left = (await call("/v1/products/BRD-MUK", staff)).body.stock;
+    if (left !== 5) await call("/v1/products/BRD-MUK/movements", staff, { change: 5 - left, kind: "correction", note: "Reset for the demo" });
+    let yes = 0, no = 0, other = 0;
+    await Promise.all(cells.map(async (cell) => {
+      const { status } = await call("/v1/orders", app, { ...BUYER, lines: [{ sku: "BRD-MUK", quantity: 1 }] });
+      if (status === 201) { yes++; cell.className = "yes"; cell.textContent = "✓"; } else if (status === 409) { no++; cell.className = "no"; cell.textContent = "×"; } else other++;
+    }));
+    const now = (await call("/v1/products/BRD-MUK", staff)).body.stock;
+    $("race-result").textContent = `${yes} accepted, ${no} refused, ${now} left in stock.` + (other ? ` ${other} failed.` : ""); await show();
+  }, $("race-result"));
+  $("repeat").onclick = () => working($("repeat"), async () => {
+    const key = crypto.randomUUID(), before = (await call("/v1/products/MUG-CLY", staff)).body.stock; $("tries").replaceChildren();
+    for (let i = 1; i <= 3; i++) { const { status, body } = await call("/v1/orders", app, { ...BUYER, lines: [{ sku: "MUG-CLY", quantity: 1 }] }, { "Idempotency-Key": key }); $("tries").append(row(String(i), status === 201 ? "Order placed" : status === 200 ? "Same order given back" : body.error.message, make("code", body.code ?? "-"))); }
+    const after = (await call("/v1/products/MUG-CLY", staff)).body.stock; $("repeat-result").textContent = `Stock went from ${before} to ${after}.`; await show();
+  }, $("repeat-result"));
+  (async () => { const s = (await call("/demo/start")).body; app = s.key; staff = (await call("/v1/sign-in", null, { email: s.email, password: s.password })).body.token; await show(); })().catch(() => { $("race-result").textContent = "The demo did not start. Reload this page."; });
+</script>
+</html>
