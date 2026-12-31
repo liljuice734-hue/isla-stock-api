@@ -1,6 +1,6 @@
 # Isla Stock & Orders API: first version
 
-31 December 2026. On this PC only. Not on GitHub or the website.
+31 December 2026. On GitHub. Not on the website.
 
 ## Built
 
